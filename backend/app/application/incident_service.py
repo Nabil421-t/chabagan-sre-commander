@@ -27,7 +27,7 @@ from app import config as config_mod
 from app.adapters import fixtures, git_pr, store
 from app.application import advanced, tier2_diagnosis
 from app.domain import attribution as attribution_mod
-from app.domain import gitops, impact, intake, lifecycle, recovery, safety, slo
+from app.domain import gitops, intake, lifecycle, recovery, safety, slo
 
 # --------------------------------------------------------------------
 # CONSTANTS & API ERROR CONTRACT
@@ -559,14 +559,8 @@ def _agent_may_continue(conn, inc: dict, cfg: dict) -> bool:
 
 
 def _set_severity(conn, inc: dict, obs: dict) -> None:
-    """Compute incident severity (respecting human overrides) and write a severity_changed event if changed."""
-    tier1 = obs["ladder"]["tiers"][0]
-    sev, reason = impact.severity(obs["ladder"], tier1["short_burn"], tier1["factor"], inc["attribution"], obs["minutes_to_tier1"])
-    if obs.get("sli_summary"):
-        reason = f'{reason}; {obs["sli_summary"]}'
-    if inc.get("severity_override"):
-        override = inc["severity_override"]
-        sev, reason = override["severity"], f'set by {override["by"]}: {override["rationale"]} (computed: {sev}, {reason})'
+    """Apply Tier 2 R3 severity assessment (respecting human overrides) and write a severity_changed event if changed."""
+    sev, reason = tier2_diagnosis.compute_severity_assessment(inc, obs)
     if sev != inc.get("severity"):
         store.add_event(
             conn,
@@ -782,18 +776,7 @@ def view(incident_id: str) -> dict:
         raise ApiError(404, "UNKNOWN_INCIDENT", f"incident {incident_id} not found", "no identifier was substituted")
     cfg = config_mod.effective()
     inc["observe"] = observe(inc, cfg)
-    if advanced.is_advanced(inc):
-        inc["impact"] = advanced.impact(inc)
-    else:
-        inc["impact"] = {
-            "blast_radius": impact.blast_radius(
-                inc["attribution"],
-                inc["observe"]["routes"],
-                inc["bundle"]["context"].get("edge_path", []),
-                inc["bundle"]["context"].get("services", []),
-            ),
-            "retries": impact.retry_numbers(inc["groups"], inc["bundle"].get("metric_series", []), inc["observe"].get("indicator")),
-        }
+    inc["impact"] = tier2_diagnosis.compute_impact_snapshot(inc, inc["observe"])
     inc["autonomy_level"] = config_mod.autonomy_level(cfg)
     inc["history"] = store.history(incident_id)
     steps = [e["data"] for e in inc["history"] if e["event_type"] == "agent_step"]

@@ -24,7 +24,10 @@ def test_tier2_mandatory_blast_radius_runs_before_agent_and_notifies_engineer(tm
 
     diag = inc["tier2_diagnosis"]
     assert diag["architecture"] == "tier2_v2_intelligent_diagnosis"
-    assert len(diag["stages"]) == 7
+    assert len(diag["stages"]) == 8
+    assert diag["change_events_processor"]["via_otel"] is False
+    assert diag["change_events_processor"]["passes_to"] == "correlation_engine"
+    assert diag["correlation"]["change_events_from"] == "change_events_processor"
     assert diag["blast_radius_severity"]["severity"] == "SEV-1"
     assert diag["outcome"]["status"] == "ATTRIBUTED"
     assert diag["outcome"]["main_problem"]["object"]

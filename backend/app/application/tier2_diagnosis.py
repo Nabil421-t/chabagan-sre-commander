@@ -1,15 +1,18 @@
 """Tier 2 Intelligent Diagnosis Pipeline (backend/app/application/tier2_diagnosis.py)
 
-Replaces the legacy Tier 2 flow with the explicit guardrailed diagnosis architecture:
-  STEP 1: Telemetry & Change Ingestion — summarize OTel observability data & change events (R7, R9)
-  STEP 2: SLI + Exclusions + Burn Rate — summarize multi-window burn rate & thresholds (R1)
-  STEP 3: Service Dependency Graph & Correlation — correlate topology, traces & change events (R2)
-  STEP 4: Blast Radius & Severity Assessment (R3 — New Mandatory Analysis Layer) — compute affected
-          routes, internal vs. user-visible error rate, retry amplification & SEV-1/2/3 BEFORE the LLM
-  STEP 5: Input Guardrails (Scenario Q) + Bounded LLM Agent + Deterministic Rules Fallback (R15, R16)
-  STEP 6: Output Guardrails — verify schema, evidence IDs, step/tool/token/time limits & loop detection
-  STEP 7: Diagnosis Outcome & Engineer Notification — split ATTRIBUTED vs. NEEDS_REVIEW, surface
-          operator corrections feedback loop, and emit the Engineer UI / ChatOps alert + Tier 3 handoff
+Implements the exact Tier 2 Intelligent Diagnosis Architecture with two separate ingestion tracks:
+  STEP 1A: Telemetry Ingestion (OTel Collector -> Telemetry Backends R7, R9) — Logs, Metrics & Traces ONLY
+  STEP 1B: Change Events Processor (SEPARATE from OTel) — ingests Git, GitOps, K8s audit & Feature Flags
+           and passes normalized change events directly to the Correlation Engine
+  STEP 2:  SLI + Exclusions + Burn Rate (R1) — consumes Telemetry Backends (multi-window burn rate)
+  STEP 3:  Service Dependency Graph & Correlation Engine (R2) — joins Telemetry + Dependency Graph +
+           processed Change Events from the Change Events Processor
+  STEP 4:  Blast Radius & Severity Assessment (R3 — New Mandatory Analysis Layer) — computes affected
+           routes, internal vs. user-visible error rate, retry amplification & SEV-1/2/3 BEFORE the LLM
+  STEP 5:  Input Guardrails (Scenario Q) + Bounded LLM Agent + Deterministic Rules Fallback (R15, R16)
+  STEP 6:  Output & Budget Guardrails — verifies schema, evidence IDs, limits & loop detection (R16)
+  STEP 7:  Outcome Split & Engineer Notification — ATTRIBUTED vs. NEEDS_REVIEW, operator corrections
+           feedback loop, Operator UI / ChatOps notification, and handoff to Tier 3
 """
 
 from __future__ import annotations
@@ -26,6 +29,142 @@ from app.domain import impact
 
 SYSTEM = "platform"
 ARCHITECTURE_ID = "tier2_v2_intelligent_diagnosis"
+
+
+# --------------------------------------------------------------------
+# SHARED HELPERS
+# --------------------------------------------------------------------
+
+def _format_percent(ratio: float | None) -> str:
+    """Format an error ratio as a readable percentage string."""
+    if ratio is None:
+        return "n/a"
+    return f"{ratio * 100:.2f}%"
+
+
+# --------------------------------------------------------------------
+# STEP 1A: TELEMETRY INGESTION (OTel Collector -> Telemetry Backends R7, R9)
+# --------------------------------------------------------------------
+
+def ingest_telemetry_backends(inc: dict) -> dict:
+    """Summarize OpenTelemetry observability data ONLY (metrics, logs, traces) stored in Telemetry Backends."""
+    bundle = inc.get("bundle") or {}
+    metrics_count = len(bundle.get("metric_series") or []) + len(bundle.get("counters") or [])
+    logs_count = len(bundle.get("log_lines") or [])
+    traces_count = len(bundle.get("trace_spans") or [])
+    snapshot = {
+        "collector": "otel_collector",
+        "metrics_count": metrics_count,
+        "logs_count": logs_count,
+        "traces_count": traces_count,
+        "summary": f"OTel stores: {metrics_count} metrics, {logs_count} logs, {traces_count} traces",
+    }
+    inc["tier2_telemetry"] = snapshot
+    return snapshot
+
+
+# --------------------------------------------------------------------
+# STEP 1B: CHANGE EVENTS PROCESSOR (Separate from OpenTelemetry -> Correlation)
+# --------------------------------------------------------------------
+
+def process_change_events(inc: dict) -> dict:
+    """Process Git, GitOps, K8s audit & Feature Flag change events outside OTel and pass them to Correlation."""
+    bundle = inc.get("bundle") or {}
+    revisions = bundle.get("config_revisions") or []
+    by_source: dict[str, int] = {}
+    git_commits: list[str] = []
+    for rev in revisions:
+        src = rev.get("source") or "git"
+        by_source[src] = by_source.get(src, 0) + 1
+        if src == "git":
+            sha = rev.get("change_event") or rev.get("commit_sha") or rev.get("id")
+            if sha and sha not in git_commits:
+                git_commits.append(str(sha))
+    sources = list(by_source.keys()) or ["git"]
+    source_parts = [f"{src}: {cnt}" for src, cnt in by_source.items()]
+    snapshot = {
+        "processor": "change_events_processor",
+        "via_otel": False,
+        "passes_to": "correlation_engine",
+        "total_events": len(revisions),
+        "sources": sources,
+        "by_source": by_source,
+        "git_commits": git_commits,
+        "summary": (
+            f'{len(revisions)} change event(s) ({", ".join(source_parts)}) → Correlation'
+            if source_parts else "0 change events → Correlation"
+        ),
+    }
+    inc["tier2_change_processor"] = snapshot
+    return snapshot
+
+
+# --------------------------------------------------------------------
+# STEP 2: SLI + EXCLUSIONS + BURN RATE (R1 — from Telemetry Backends)
+# --------------------------------------------------------------------
+
+def evaluate_sli_and_burn_rate(inc: dict, obs: dict) -> dict:
+    """Summarize multi-window burn rate, SLI error ratio, objective, and active exclusions from Telemetry Backends."""
+    indicator = obs.get("indicator") or {}
+    ladder = obs.get("ladder") or {}
+    rules_list = indicator.get("rules") or []
+    exclusions_applied = 0
+    for rule in rules_list:
+        if rule.get("enabled") and (rule.get("removed") or 0) > 0:
+            exclusions_applied += 1
+    snapshot = {
+        "objective": obs.get("objective"),
+        "error_ratio": indicator.get("error_ratio"),
+        "raw_error_ratio": indicator.get("raw_error_ratio"),
+        "single_window_burn": ladder.get("single_window_burn", 0),
+        "highest_tier_firing": ladder.get("highest_tier_firing"),
+        "page": bool(ladder.get("page")),
+        "exclusions_applied": exclusions_applied,
+        "summary": (
+            f'SLI error {_format_percent(indicator.get("error_ratio"))} · '
+            f'burn {ladder.get("single_window_burn", 0)}x · {exclusions_applied} exclusion(s) active'
+        ),
+    }
+    inc["tier2_sli_burn"] = snapshot
+    return snapshot
+
+
+# --------------------------------------------------------------------
+# STEP 3: SERVICE DEPENDENCY GRAPH & CORRELATION ENGINE (R2)
+# --------------------------------------------------------------------
+
+def correlate_dependencies_and_changes(inc: dict, obs: dict, change_batch: dict) -> dict:
+    """Join Telemetry Backends, Service Dependency Graph, and Change Events Processor output into Correlation."""
+    att = inc.get("attribution") or {}
+    bundle = inc.get("bundle") or {}
+    context = bundle.get("context") or {}
+    services = context.get("services") or []
+    edge_path = list(context.get("edge_path") or [])
+    upstream = att.get("upstream")
+    call_path = list(edge_path[:2])
+    if upstream and upstream not in call_path:
+        call_path.append(upstream)
+    if not call_path:
+        call_path = [s["id"] for s in services if s.get("edge_path")] or ["edge"]
+    candidates = att.get("candidates") or []
+    evidence = att.get("evidence") or []
+    snapshot = {
+        "service_count": len(services),
+        "call_path": call_path,
+        "failure_mode": att.get("failure_mode") or "unknown",
+        "attribution_status": att.get("status") or "declined",
+        "change_events_from": change_batch["processor"],
+        "change_events_received": change_batch["total_events"],
+        "candidates_count": len(candidates),
+        "evidence_signals_count": len(evidence),
+        "summary": (
+            f'Path: {" → ".join(call_path)} · '
+            f'mode {att.get("failure_mode") or "unknown"} · '
+            f'{change_batch["total_events"]} change(s) correlated'
+        ),
+    }
+    inc["tier2_correlation"] = snapshot
+    return snapshot
 
 
 # --------------------------------------------------------------------
@@ -72,7 +211,12 @@ def compute_severity_assessment(inc: dict, obs: dict) -> tuple[str, str]:
 
 
 def assess_blast_radius_and_severity(inc: dict, obs: dict) -> dict:
-    """Run the mandatory R3 Blast Radius & Severity layer BEFORE the Bounded LLM Agent and persist its audit event."""
+    """Run Steps 1A (OTel) + 1B (Change Processor) -> 2 (SLI) -> 3 (Correlation) -> 4 (Mandatory R3) BEFORE LLM."""
+    ingest_telemetry_backends(inc)
+    change_batch = process_change_events(inc)
+    evaluate_sli_and_burn_rate(inc, obs)
+    correlate_dependencies_and_changes(inc, obs, change_batch)
+
     snap = compute_impact_snapshot(inc, obs)
     sev, reason = compute_severity_assessment(inc, obs)
     inc["impact"] = snap
@@ -142,15 +286,29 @@ def run_guarded_diagnosis(inc: dict, cfg: dict) -> dict:
 
 
 # --------------------------------------------------------------------
-# STEP 6 & 7: STRUCTURED TIER 2 DIAGNOSIS & ENGINEER NOTIFICATION VIEW
+# STEP 6: OUTPUT & BUDGET GUARDRAILS (R16)
 # --------------------------------------------------------------------
 
-def _format_percent(ratio: float | None) -> str:
-    """Format an error ratio as a readable percentage string."""
-    if ratio is None:
-        return "n/a"
-    return f"{ratio * 100:.2f}%"
+def evaluate_output_guardrails(inc: dict, main_problem: dict) -> dict:
+    """Summarize output schema validation, evidence ID verification, and budget/loop guardrail checks."""
+    ai = inc.get("ai") or {}
+    rejections = ai.get("guardrail_rejections") or []
+    stopped = ai.get("stopped")
+    loop_detected = bool(stopped and "loop" in str(stopped).lower())
+    evidence_ids = main_problem.get("evidence_ids") or []
+    return {
+        "schema_valid": len(rejections) == 0,
+        "evidence_verified": len(evidence_ids) > 0,
+        "evidence_count": len(evidence_ids),
+        "rejections_count": len(rejections),
+        "loop_detected": loop_detected,
+        "budget_stopped": bool(stopped),
+    }
 
+
+# --------------------------------------------------------------------
+# STEP 7: OUTCOME SPLIT & ENGINEER NOTIFICATION VIEW
+# --------------------------------------------------------------------
 
 def _extract_main_problem(inc: dict) -> dict:
     """Build the structured 'Main Problem Identified' payload from attribution and AI outputs."""
@@ -260,38 +418,31 @@ def _build_engineer_notification(inc: dict, outcome_status: str, main_problem: d
 
 
 def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None = None) -> dict:
-    """Build the complete Tier 2 Intelligent Diagnosis architecture view for an incident."""
+    """Build the complete Tier 2 Intelligent Diagnosis architecture view with separate OTel & Change Processor tracks."""
     cfg = cfg or config_mod.effective()
     obs = obs or inc.get("observe") or {}
     att = inc.get("attribution") or {}
     ai = inc.get("ai") or {}
-    bundle = inc.get("bundle") or {}
+
+    step1a = inc.get("tier2_telemetry") or ingest_telemetry_backends(inc)
+    step1b = inc.get("tier2_change_processor") or process_change_events(inc)
+    step2 = inc.get("tier2_sli_burn") or evaluate_sli_and_burn_rate(inc, obs)
+    step3 = inc.get("tier2_correlation") or correlate_dependencies_and_changes(inc, obs, step1b)
+
     imp = inc.get("impact") or compute_impact_snapshot(inc, obs)
     br = imp.get("blast_radius") or {}
     retries = imp.get("retries") or {}
-
-    metrics_count = len(bundle.get("metric_series") or []) + len(bundle.get("counters") or [])
-    logs_count = len(bundle.get("log_lines") or [])
-    traces_count = len(bundle.get("trace_spans") or [])
-    changes_count = len(bundle.get("config_revisions") or [])
-
-    indicator = obs.get("indicator") or {}
-    ladder = obs.get("ladder") or {}
-    rules_list = indicator.get("rules") or []
-    exclusions_applied = sum(1 for r in rules_list if r.get("enabled") and (r.get("removed") or 0) > 0)
 
     flags = ai.get("injection_flags") or []
     trajectory = ai.get("trajectory") or []
     input_step = next((s for s in trajectory if s.get("tool") == "input_guardrail"), None)
     pii_redacted = bool(input_step and "redacted" in str(input_step.get("result") or "").lower())
 
-    tool_calls = sum(
-        1 for s in trajectory
-        if s.get("tool") not in ("input_guardrail", "agent_engine", "propose_attribution", "stop", "model_call", "model_output")
-    )
-    rejections = ai.get("guardrail_rejections") or []
-    stopped = ai.get("stopped")
-    loop_detected = bool(stopped and "loop" in str(stopped).lower())
+    tool_calls = 0
+    for step in trajectory:
+        if step.get("tool") not in ("input_guardrail", "agent_engine", "propose_attribution", "stop", "model_call", "model_output"):
+            tool_calls += 1
+
     fallback_used = bool(
         ai.get("fallback_used")
         or ai.get("status") in ("unavailable", "manual_review")
@@ -303,6 +454,8 @@ def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None =
     outcome_status = "ATTRIBUTED" if is_attributed else "NEEDS_REVIEW"
 
     main_problem = _extract_main_problem(inc)
+    output_rails = evaluate_output_guardrails(inc, main_problem)
+
     blast_summary = {
         "severity": inc.get("severity") or "SEV-3",
         "severity_reason": inc.get("severity_reason") or "",
@@ -330,31 +483,32 @@ def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None =
 
     stages = [
         {
-            "id": "ingestion",
-            "label": "Telemetry & Change Ingestion",
-            "badge": "OTel + GitOps (R7, R9)",
+            "id": "telemetry_ingestion",
+            "label": "Telemetry Backends (OTel)",
+            "badge": "Logs / Metrics / Traces (R7, R9)",
             "status": "ok",
-            "summary": f"{metrics_count} metrics, {logs_count} logs, {traces_count} traces, {changes_count} change events",
+            "summary": step1a["summary"],
+        },
+        {
+            "id": "change_events_processor",
+            "label": "Change Events Processor",
+            "badge": "Git / GitOps / K8s / Flags (Non-OTel)",
+            "status": "ok",
+            "summary": step1b["summary"],
         },
         {
             "id": "sli_burn",
             "label": "SLI + Exclusions + Burn Rate",
             "badge": "Multi-window (R1)",
-            "status": "warn" if ladder.get("page") else "ok",
-            "summary": (
-                f'SLI error {_format_percent(indicator.get("error_ratio"))} · '
-                f'burn {ladder.get("single_window_burn", 0)}x · {exclusions_applied} exclusion(s) active'
-            ),
+            "status": "warn" if step2["page"] else "ok",
+            "summary": step2["summary"],
         },
         {
             "id": "correlation",
             "label": "Dependency Graph & Correlation",
-            "badge": "Topology + Changes",
+            "badge": "Telemetry + Topology + Changes",
             "status": "ok" if att.get("status") == "attributed" else "warn",
-            "summary": (
-                f'Path: {" → ".join(br.get("call_path") or ["edge"])} · '
-                f'mode {att.get("failure_mode") or "unknown"} · {len(att.get("candidates") or []) or len(att.get("evidence") or [])} signal(s)'
-            ),
+            "summary": step3["summary"],
         },
         {
             "id": "blast_radius_severity",
@@ -391,10 +545,11 @@ def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None =
             "id": "output_guardrails",
             "label": "Output & Budget Guardrails",
             "badge": "Schema + Evidence + Limits",
-            "status": "flagged" if (rejections or loop_detected or stopped) else "ok",
+            "status": "flagged" if (output_rails["rejections_count"] or output_rails["loop_detected"] or output_rails["budget_stopped"]) else "ok",
             "summary": (
-                f'{len(main_problem["evidence_ids"])} evidence ID(s) verified · '
-                f'{len(rejections)} rejection(s) · {"loop/budget stopped" if (loop_detected or stopped) else "within limits"}'
+                f'{output_rails["evidence_count"]} evidence ID(s) verified · '
+                f'{output_rails["rejections_count"]} rejection(s) · '
+                f'{"loop/budget stopped" if (output_rails["loop_detected"] or output_rails["budget_stopped"]) else "within limits"}'
             ),
         },
     ]
@@ -402,6 +557,10 @@ def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None =
     return {
         "architecture": ARCHITECTURE_ID,
         "stages": stages,
+        "telemetry_ingestion": step1a,
+        "change_events_processor": step1b,
+        "sli_burn": step2,
+        "correlation": step3,
         "blast_radius_severity": blast_summary,
         "input_guardrails": {
             "injection_flags_count": len(flags),
@@ -419,14 +578,7 @@ def build_tier2_diagnosis(inc: dict, cfg: dict | None = None, obs: dict | None =
             "tool_calls": tool_calls,
             "elapsed_ms": ai.get("elapsed_ms"),
         },
-        "output_guardrails": {
-            "schema_valid": len(rejections) == 0,
-            "evidence_verified": len(main_problem["evidence_ids"]) > 0,
-            "evidence_count": len(main_problem["evidence_ids"]),
-            "rejections_count": len(rejections),
-            "loop_detected": loop_detected,
-            "budget_stopped": bool(stopped),
-        },
+        "output_guardrails": output_rails,
         "outcome": {
             "status": outcome_status,
             "main_problem": main_problem,

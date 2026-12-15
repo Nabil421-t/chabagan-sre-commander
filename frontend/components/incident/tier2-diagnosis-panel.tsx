@@ -33,7 +33,8 @@ import type { Incident, Tier2Stage } from "@/lib/incident";
 import { severityChip } from "@/lib/ui";
 
 const STAGE_ICON: Record<string, typeof Activity> = {
-  ingestion: Database,
+  telemetry_ingestion: Database,
+  change_events_processor: GitCommitHorizontal,
   sli_burn: Activity,
   correlation: GitMerge,
   blast_radius_severity: Radar,
@@ -326,12 +327,13 @@ export function Tier2DiagnosisPanel({ inc, onJump }: { inc: Incident; onJump: (s
             </div>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {diag.stages.map((stage, i) => {
               const Icon = STAGE_ICON[stage.id] ?? Activity;
               const st = STAGE_TONE[stage.status];
               const isSelected = activeStage === stage.id;
               const isHighlight = stage.id === "blast_radius_severity" || stage.id === "input_guardrails";
+              const stepTag = stage.id === "telemetry_ingestion" ? "1A" : stage.id === "change_events_processor" ? "1B" : String(i);
               return (
                 <button
                   key={stage.id}
@@ -345,7 +347,7 @@ export function Tier2DiagnosisPanel({ inc, onJump }: { inc: Incident; onJump: (s
                     <div className="flex items-center justify-between gap-1">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-400">
                         <span className={`size-1.5 rounded-full ${st.dot}`} />
-                        T2.{i + 1}
+                        T2.{stepTag}
                       </span>
                       <Icon className="size-3.5 text-zinc-300" />
                     </div>
@@ -368,6 +370,15 @@ export function Tier2DiagnosisPanel({ inc, onJump }: { inc: Incident; onJump: (s
                   {diag.stages.find((s) => s.id === activeStage)?.label}
                 </div>
                 <div>{diag.stages.find((s) => s.id === activeStage)?.summary}</div>
+                {activeStage === "change_events_processor" && diag.change_events_processor && (
+                  <div className="text-emerald-200">
+                    Ingested outside OpenTelemetry (via_otel=false) → passed directly to Correlation Engine. Sources:{" "}
+                    {diag.change_events_processor.sources.join(", ")}
+                    {diag.change_events_processor.git_commits.length > 0
+                      ? ` · Git commits: ${diag.change_events_processor.git_commits.join(", ")}`
+                      : ""}
+                  </div>
+                )}
                 {activeStage === "input_guardrails" && diag.input_guardrails.flags.length > 0 && (
                   <div className="text-rose-200">
                     Flagged records: {diag.input_guardrails.flags.map((f) => `${f.record}.${f.field}`).join(", ")}

@@ -78,6 +78,23 @@ export type Tier2Stage = {
 export type Tier2Diagnosis = {
   architecture: string;
   stages: Tier2Stage[];
+  telemetry_ingestion?: {
+    collector: string;
+    metrics_count: number;
+    logs_count: number;
+    traces_count: number;
+    summary: string;
+  };
+  change_events_processor?: {
+    processor: string;
+    via_otel: boolean;
+    passes_to: string;
+    total_events: number;
+    sources: string[];
+    by_source: Record<string, number>;
+    git_commits: string[];
+    summary: string;
+  };
   blast_radius_severity: {
     severity: string;
     severity_reason: string;
