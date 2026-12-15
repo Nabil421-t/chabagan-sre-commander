@@ -64,6 +64,91 @@ export type Incident = {
   };
   saga?: { status: string; steps: { step: string; status: string; reason: string }[]; compensations?: { step: string; reason: string }[] };
   recovery?: { applies: boolean; cause_removed: boolean; symptom_resolved: boolean; reason: string };
+  tier2_diagnosis?: Tier2Diagnosis;
+};
+
+export type Tier2Stage = {
+  id: string;
+  label: string;
+  badge: string;
+  status: "ok" | "warn" | "fallback" | "flagged";
+  summary: string;
+};
+
+export type Tier2Diagnosis = {
+  architecture: string;
+  stages: Tier2Stage[];
+  blast_radius_severity: {
+    severity: string;
+    severity_reason: string;
+    scope: string;
+    call_path: string[];
+    routes: Route[];
+    internal_error_rate: number | null;
+    user_visible_error_rate: number | null;
+    retry_amplification: number | null;
+    load_amplification: number | null;
+    not_affected: string;
+  };
+  input_guardrails: {
+    injection_flags_count: number;
+    pii_redacted: boolean;
+    flags: { record: string; field: string; text: string; layer: string; rule?: string }[];
+  };
+  agent_reasoning: {
+    engine: string;
+    adapter: string;
+    model?: string | null;
+    status: string;
+    fallback_used: boolean;
+    fallback_reason?: string | null;
+    steps_used: number;
+    tool_calls: number;
+    elapsed_ms?: number | null;
+  };
+  output_guardrails: {
+    schema_valid: boolean;
+    evidence_verified: boolean;
+    evidence_count: number;
+    rejections_count: number;
+    loop_detected: boolean;
+    budget_stopped: boolean;
+  };
+  outcome: {
+    status: "ATTRIBUTED" | "NEEDS_REVIEW";
+    main_problem: {
+      headline: string;
+      object?: string | null;
+      fields: Field[];
+      commit?: string | null;
+      author?: string | null;
+      author_type?: string | null;
+      source?: string | null;
+      failure_mode?: string | null;
+      narrative: string;
+      evidence_ids: string[];
+      ruled_out: { alternative: string; reason: string }[];
+      gaps: string[];
+      question?: string | null;
+    };
+    operator_correction_reused?: {
+      reused: boolean;
+      from_incident?: string | null;
+      by?: string | null;
+      intent_reading?: string | null;
+    } | null;
+  };
+  notification: {
+    level: "PAGE" | "ALERT" | "TICKET" | "REVIEW";
+    channel: string;
+    severity: string;
+    severity_reason: string;
+    title: string;
+    summary: string;
+    action_required: string;
+    tier3_ready: boolean;
+    notified_at?: string | null;
+  };
 };
 
 export type PostIncidentReview = {

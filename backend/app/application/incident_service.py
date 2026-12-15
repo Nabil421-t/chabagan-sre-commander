@@ -8,10 +8,13 @@ Full Flow:
   STEP 1: Load scenario fixture (Part I or Part II), run intake cleaning & Scenario Lab edits
   STEP 2: Observe (R1) — Compute live SLI, exclusions, burn ladder, error budget & metric path
   STEP 3: Record Detection — First short DB transaction (DETECTED -> ATTRIBUTING)
-  STEP 4: Reasoning (R2, R15, R16) — Run AI reasoning adapter outside any DB lock
-  STEP 5: Decide & Plan — Second short DB transaction: guardrails, severity, attribution,
-          recovery plan & coded safety chain (AWAITING_APPROVAL | ESCALATED | EXECUTING)
-  STEP 6: Dispatch & View — Queue outbox jobs and rebuild the incident view from events
+  STEP 4: Mandatory Blast Radius & Severity Assessment (R3, tier2_diagnosis) — Compute affected routes,
+          internal vs. user-visible error rate, retry amplification & SEV-1/2/3 BEFORE the LLM
+  STEP 5: Guarded Diagnosis (R2, R15, R16) — Input guardrails (Scenario Q), Bounded LLM Agent with
+          typed tools, Deterministic Rules Fallback & output/budget guardrails outside any DB lock
+  STEP 6: Decide, Notify Engineer & Plan — Second short DB transaction: outcome split (ATTRIBUTED |
+          NEEDS_REVIEW), engineer notification event, operator correction reuse, Tier 3 recovery plan
+  STEP 7: Dispatch & View — Queue outbox jobs and rebuild the incident view with tier2_diagnosis
 """
 
 from __future__ import annotations
@@ -22,8 +25,7 @@ import uuid
 
 from app import config as config_mod
 from app.adapters import fixtures, git_pr, store
-from app.ai import reasoning
-from app.application import advanced
+from app.application import advanced, tier2_diagnosis
 from app.domain import attribution as attribution_mod
 from app.domain import gitops, impact, intake, lifecycle, recovery, safety, slo
 
@@ -459,6 +461,7 @@ def _decide_after_reasoning(inc: dict) -> None:
                     {},
                     inc["scenario_now"],
                 )
+        tier2_diagnosis.record_engineer_notification(conn, inc, obs, cfg)
         store.save_incident(conn, inc)
 
 
@@ -765,7 +768,8 @@ def run_scenario(scenario_id: str, reading: str | None, edits: dict | None, acto
             f"manual review needed: {problem}",
         ) from exc
     _record_detection(inc, obs, inc["edits"])
-    inc["ai"] = reasoning.read(inc, cfg)
+    tier2_diagnosis.assess_blast_radius_and_severity(inc, obs)
+    inc["ai"] = tier2_diagnosis.run_guarded_diagnosis(inc, cfg)
     _decide_after_reasoning(inc)
     run_inline_jobs()
     return view(inc["id"])
@@ -795,4 +799,5 @@ def view(incident_id: str) -> dict:
     steps = [e["data"] for e in inc["history"] if e["event_type"] == "agent_step"]
     if steps:
         inc["ai"]["trajectory"] = steps
+    inc["tier2_diagnosis"] = tier2_diagnosis.build_tier2_diagnosis(inc, cfg)
     return inc

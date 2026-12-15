@@ -13,6 +13,7 @@ import { ConfirmButton } from "@/components/confirm-button";
 import { Hint } from "@/components/hint";
 import { CardBoundary } from "@/components/incident/card-boundary";
 import { ActionPanel, SummaryTiles } from "@/components/incident/action-panel";
+import { Tier2DiagnosisPanel } from "@/components/incident/tier2-diagnosis-panel";
 import { CandidatesCard } from "@/components/incident/candidates-card";
 import { PrecedentsCard } from "@/components/incident/precedents-card";
 import { ControlsCard, RemediationCard } from "@/components/incident/controls-card";
@@ -327,6 +328,9 @@ export default function Home() {
                   <BurnHero key={inc.id} inc={inc} />
                 </div>
               </section>
+              <CardBoundary key={`${inc.id}-tier2`} name="Tier 2 Diagnosis & Engineer Notification">
+                <Tier2DiagnosisPanel inc={inc} onJump={jump} />
+              </CardBoundary>
               <div id="next-decision" className="scroll-mt-16">
                 <CardBoundary key={`${inc.id}-panel`} name="Next decision">
                   <ActionPanel key={`${inc.id}-${inc.status}`} inc={inc} busy={busy} actingAs={`${ROLE_LABEL[role]} (${ACTORS[role]})`}

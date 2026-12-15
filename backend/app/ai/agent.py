@@ -163,6 +163,7 @@ def build_context(inc: dict, cfg: dict, ids: set[str], untrusted: list[tuple[str
         "log_texts": {line["id"]: line.get("message") or "" for line in inc["bundle"].get("log_lines") or []},
         "value_pairs": collect_value_pairs(inc["bundle"]),
         "services": collect_services(inc), "authors": collect_authors(inc["bundle"], att.get("finding") or {}),
+        "blast_radius_assessment": inc.get("blast_radius_assessment"),
     }
 
 
