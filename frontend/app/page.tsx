@@ -14,10 +14,11 @@ import { Hint } from "@/components/hint";
 import { CardBoundary } from "@/components/incident/card-boundary";
 import { ActionPanel, SummaryTiles } from "@/components/incident/action-panel";
 import { Tier2DiagnosisPanel } from "@/components/incident/tier2-diagnosis-panel";
+import { Tier3RemediationPanel } from "@/components/incident/tier3-remediation-panel";
 import { CandidatesCard } from "@/components/incident/candidates-card";
 import { PrecedentsCard } from "@/components/incident/precedents-card";
-import { ControlsCard, RemediationCard } from "@/components/incident/controls-card";
-import { AgentCard, AttributeCard, DecideCard, HistoryCard, ObserveCard, VerifyCard } from "@/components/incident/cards";
+import { ControlsCard } from "@/components/incident/controls-card";
+import { AgentCard, AttributeCard, HistoryCard, ObserveCard } from "@/components/incident/cards";
 import { ScenarioDialog, SimulateButton } from "@/components/incident/scenario-dialog";
 import { Slo72Card } from "@/components/incident/slo72-card";
 import { BurnLadder, ladderOf } from "@/components/incident/visuals";
@@ -351,9 +352,17 @@ export default function Home() {
               <CardBoundary key={`${inc.id}-PrecedentsCard`} name="Similar past incidents">
                 <PrecedentsCard inc={inc} busy={busy} onAccept={(reading, rationale) => decide("correct", rationale, { intent_reading: reading })} />
               </CardBoundary>
-              {section("decide", <CardBoundary key={`${inc.id}-DecideCard`} name="Decide"><DecideCard inc={inc} busy={busy} onApprove={approve} onExecute={execute} /></CardBoundary>)}
-              <CardBoundary key={`${inc.id}-RemediationCard`} name="Remediation"><RemediationCard inc={inc} /></CardBoundary>
-              {section("verify", <CardBoundary key={`${inc.id}-VerifyCard`} name="Verify"><VerifyCard inc={inc} busy={busy} onVerify={verify} onClose={close} /></CardBoundary>)}
+              <CardBoundary key={`${inc.id}-tier3`} name="Tier 3: Plan, Approve, Remediate & Verify">
+                <Tier3RemediationPanel
+                  inc={inc}
+                  busy={busy}
+                  onApprove={approve}
+                  onExecute={execute}
+                  onVerify={verify}
+                  onClose={close}
+                  onJump={jump}
+                />
+              </CardBoundary>
               {section("controls", <CardBoundary key={`${inc.id}-ControlsCard`} name="Human controls"><ControlsCard key={`${inc.id}-controls`} inc={inc} onCommand={command} /></CardBoundary>)}
               <CardBoundary key={`${inc.id}-AgentCard`} name="Agent"><AgentCard inc={inc} /></CardBoundary>
               {section("history", <CardBoundary key={`${inc.id}-HistoryCard`} name="History"><HistoryCard inc={inc} /></CardBoundary>)}

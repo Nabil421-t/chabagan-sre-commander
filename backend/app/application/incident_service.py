@@ -25,7 +25,7 @@ import uuid
 
 from app import config as config_mod
 from app.adapters import fixtures, git_pr, store
-from app.application import advanced, tier2_diagnosis
+from app.application import advanced, tier2_diagnosis, tier3_remediation
 from app.domain import attribution as attribution_mod
 from app.domain import gitops, intake, lifecycle, recovery, safety, slo
 
@@ -783,4 +783,5 @@ def view(incident_id: str) -> dict:
     if steps:
         inc["ai"]["trajectory"] = steps
     inc["tier2_diagnosis"] = tier2_diagnosis.build_tier2_diagnosis(inc, cfg)
+    inc["tier3_remediation"] = tier3_remediation.build_tier3_remediation(inc, cfg)
     return inc

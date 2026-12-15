@@ -65,6 +65,103 @@ export type Incident = {
   saga?: { status: string; steps: { step: string; status: string; reason: string }[]; compensations?: { step: string; reason: string }[] };
   recovery?: { applies: boolean; cause_removed: boolean; symptom_resolved: boolean; reason: string };
   tier2_diagnosis?: Tier2Diagnosis;
+  tier3_remediation?: Tier3Remediation;
+};
+
+export type Tier3Guard = {
+  order: number;
+  guard: string;
+  label: string;
+  detail: string;
+  scenario_hint?: string | null;
+  decision: "ALLOW" | "REQUIRE_APPROVAL" | "REFUSE" | "PENDING";
+  reason: string;
+};
+
+export type Tier3Remediation = {
+  architecture: string;
+  handoff_from_tier2: {
+    connected: boolean;
+    tier2_outcome: string;
+    ready: boolean;
+    object?: string | null;
+    fields: Field[];
+    commit?: string | null;
+    evidence_ids: string[];
+    headline: string;
+  };
+  plan_builder: {
+    has_plan: boolean;
+    draft: boolean;
+    never_starts_with_restart: boolean;
+    rungs: { position: number; key: string; label: string; active: boolean; proposed: boolean }[];
+    primary_action_id?: string | null;
+    actions: Action[];
+    considered_not_proposed: { action: string; why_not: string }[];
+    note?: string | null;
+  };
+  safety_chain: {
+    action_id?: string | null;
+    verdict: string;
+    refused_by?: string | null;
+    reason?: string | null;
+    reasons: string[];
+    approved_by?: string | null;
+    guards: Tier3Guard[];
+    extra_decisions: Decision[];
+    model_cannot_override: boolean;
+  };
+  approval_gate: {
+    state: "waiting" | "approved" | "rejected" | "timed_out" | "refused" | "passed" | "idle";
+    action_id?: string | null;
+    can_approve: boolean;
+    edited_as_correction: boolean;
+    timed_out: boolean;
+    latest_decision?: { action_id: string; decision: string; actor: string; role: string; rationale: string } | null;
+    approvals_count: number;
+  };
+  saga_dispatch: {
+    channel?: string | null;
+    saga_status: string;
+    saga_steps: { step: string; label?: string; status: string; reason?: string }[];
+    compensations: { step: string; reason: string }[];
+    reliable_dispatch: {
+      outbox_dispatched: number;
+      effects_applied: number;
+      replays_suppressed: number;
+      idempotent_guarantee: string;
+    };
+    executions: { action_id: string; before: Record<string, string>; after: Record<string, string>; channel: string; simulated: boolean }[];
+  };
+  dual_verification: {
+    q1_cause_removed: boolean | null;
+    q2_symptom_resolved: boolean | null;
+    outcome: "resolved" | "both_yes_awaiting_closure" | "cause_removed_symptom_persists" | "verification_failed" | "not_recovered" | "pending";
+    can_verify: boolean;
+    can_close: boolean;
+    post_burn?: number | null;
+    post_error_ratio?: number | null;
+    hold_seconds?: number | null;
+    closure?: { by: string; note: string; budget_consumed_fraction: number; budget_consumed_failures: number } | null;
+    scenario_m_note?: string | null;
+  };
+  escalated: {
+    is_escalated: boolean;
+    reason?: string | null;
+    taken_over_by?: { actor: string; role: string; rationale: string; at: string } | null;
+  };
+  controls: {
+    autonomy_level: string;
+    kill_switch: boolean;
+    levels: { level: string; label: string }[];
+    taken_over_by?: { actor: string; role: string; rationale: string; at: string } | null;
+    guarantee: string;
+  };
+  audit_trail: {
+    total_events: number;
+    human_decisions: number;
+    last_event?: HistoryEvent | null;
+  };
 };
 
 export type Tier2Stage = {
