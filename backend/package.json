@@ -1,0 +1,15 @@
+{
+  "name": "chabagan-sre-commander-backend",
+  "version": "2.0.0",
+  "description": "Express.js + Node.js backend for CHA-BAGAN SRE Commander (Tier 1 SLO, Tier 2 Intelligent Diagnosis, Tier 3 Guardrailed Remediation)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
